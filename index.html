@@ -150,6 +150,7 @@
     <p class="label">Latest trial</p>
     <p class="big" id="statusText">Waiting for a trial</p>
     <p class="when" id="statusWhen">Nothing received yet.</p>
+    <p class="when" id="moveLine" hidden></p>
     <div class="metrics">
       <div class="metric"><div class="v" id="mG">&ndash;</div><div class="k">Peak G</div></div>
       <div class="metric"><div class="v" id="mCam">&ndash;</div><div class="k">Camera peak</div></div>
@@ -206,7 +207,7 @@
 (function () {
   var SERVICE = '6e400001-b5a0-f393-e0a9-e50e24dcca9e';
   var TX = '6e400003-b5a0-f393-e0a9-e50e24dcca9e';
-  var device = null, lastPos = null, lastAlertText = '';
+  var device = null, lastPos = null, lastAlertText = '', moveNote = '', lastG = '', lastSim = false;
   var $ = function (id) { return document.getElementById(id); };
 
   // remembered contact (per-viewer convenience only)
@@ -281,10 +282,19 @@
     $('statusWhen').textContent = 'Received ' + now() + (simulated ? ' (simulated)' : '');
     $('mG').textContent = g; $('mCam').textContent = cam; $('mRange').textContent = range;
     addLog(tag, g, cam, range, simulated);
-    if (tag === 'JOLT') buildAlert(g, simulated); else $('alertCard').hidden = true;
+    if (tag === 'JOLT') {
+      $('moveLine').hidden = false;
+      $('moveLine').textContent = 'Checking for visible movement (about 7 seconds)...';
+      buildAlert(g, simulated);
+    } else {
+      $('moveLine').hidden = true;
+      $('alertCard').hidden = true;
+    }
   }
 
-  function buildAlert(g, simulated) {
+  function buildAlert(g, simulated, keepNote) {
+    lastG = g; lastSim = simulated;
+    if (!keepNote) moveNote = 'The camera is checking for visible movement.';
     $('alertCard').hidden = false;
     $('alertMsg').textContent = 'Preparing message...';
     getPosition().then(function (pos) {
@@ -293,7 +303,7 @@
         ? 'Location: https://maps.google.com/?q=' + pos.lat.toFixed(5) + ',' + pos.lon.toFixed(5)
         : 'Location: not available';
       lastAlertText = (simulated ? '[DEMO] ' : '') + 'To ' + name + ': a possible crash was detected by the Nicla Vision sensor. ' +
-        'Peak impact: ' + g + ' G. ' + where + '. This is an automatic alert and has not been confirmed.';
+        'Peak impact: ' + g + ' G. ' + where + '. ' + moveNote + ' This is an automatic alert and has not been confirmed.';
       $('alertMsg').textContent = lastAlertText;
       var phone = $('contactPhone').value.replace(/[^0-9+]/g, '');
       var sms = $('btnSms');
@@ -310,6 +320,14 @@
     try { navigator.clipboard.writeText(lastAlertText).then(done, function () {}); } catch (e) {}
   });
 
+  function applyMove(yes, val, simulated) {
+    var line = yes ? 'Visible movement detected after the impact' : 'No visible movement detected after the impact';
+    $('moveLine').hidden = false;
+    $('moveLine').textContent = line + (val ? ' (avg change ' + val + '%)' : '') + (simulated ? ' (simulated)' : '') + '. The camera measures movement only. It cannot tell if someone is hurt.';
+    moveNote = yes ? 'The camera saw visible movement in the cabin after the impact.' : 'The camera saw no visible movement in the cabin after the impact.';
+    if (!$('alertCard').hidden) buildAlert(lastG, lastSim, true);
+  }
+
   function handleText(text) {
     var parts = text.trim().split(',');
     var tag = parts[0];
@@ -318,6 +336,7 @@
       $('statusWhen').textContent = 'The board is ready. Trials start in a few seconds.';
       return;
     }
+    if (tag === 'MOVE') { applyMove(parts[1] === 'YES', parts[2] || '', false); return; }
     if (tag === 'JOLT' || tag === 'OK') {
       showResult(tag, parts[1] || '', parts[2] || '', parts[3] || '', false);
     }
@@ -334,7 +353,7 @@
       $('connHint').textContent = 'Choose NiclaCrash in the list...';
       var opts = showAll
         ? { acceptAllDevices: true, optionalServices: [SERVICE] }
-        : { filters: [{ name: 'NiclaCrash' }], optionalServices: [SERVICE] };
+        : { filters: [{ namePrefix: 'Nicla' }, { services: [SERVICE] }], optionalServices: [SERVICE] };
       device = await navigator.bluetooth.requestDevice(opts);
       device.addEventListener('gattserverdisconnected', onDisconnected);
       $('connHint').textContent = 'Connecting...';
@@ -362,7 +381,10 @@
   });
 
   $('simOk').addEventListener('click', function () { showResult('OK', '1.02', '50', '0', true); });
-  $('simJolt').addEventListener('click', function () { showResult('JOLT', '8.86', '72', '21', true); });
+  $('simJolt').addEventListener('click', function () {
+    showResult('JOLT', '8.86', '72', '21', true);
+    setTimeout(function () { applyMove(true, '2.40', true); }, 2000);
+  });
 })();
 </script>
 
